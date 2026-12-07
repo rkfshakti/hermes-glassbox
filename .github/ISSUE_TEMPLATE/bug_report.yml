@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Glassbox does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Thanks for the report. For security problems use a private advisory instead (see SECURITY.md)."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands or config. Remove any secrets or tokens.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Glassbox version and Hermes version
+      placeholder: "Glassbox 1.1.0, Hermes 0.23.5"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: OS and version
+      placeholder: "macOS 27.0.1 (Apple silicon)"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant output or audit log lines
+      render: text
