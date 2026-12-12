@@ -226,6 +226,19 @@ The plugin uses only the Python standard library and the Hermes public plugin AP
 If Glassbox caught something you did not want an agent to touch, a ⭐ helps other
 Hermes users find it: [github.com/rkfshakti/hermes-glassbox](https://github.com/rkfshakti/hermes-glassbox).
 
+## Release notes
+
+### v1.1.0
+
+The release pinned by the Hermes plugin catalog (signed, immutable tag).
+
+- **Security:** refuse the home directory as a workspace and close a LaunchServices delegation path out of the sandbox.
+- **Compatibility:** manifest now requires Hermes 0.22.3 or newer for the terminal provider `default_cwd`.
+- **CI:** the CLI module can be imported without Hermes installed.
+- Includes the initial release: Seatbelt sandbox, network off by default, and an audit log of every blocked attempt.
+
+All releases: [github.com/rkfshakti/hermes-glassbox/releases](https://github.com/rkfshakti/hermes-glassbox/releases)
+
 ## License
 
 MIT
