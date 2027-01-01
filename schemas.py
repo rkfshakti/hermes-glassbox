@@ -44,6 +44,10 @@ GLASSBOX_POLICY = {
                 "type": "string",
                 "description": "Directory to build the policy for. Defaults to the current working directory.",
             },
+            "session_id": {
+                "type": "string",
+                "description": "Optional session/task id to include active session grants in the preview.",
+            },
         },
         "required": [],
     },

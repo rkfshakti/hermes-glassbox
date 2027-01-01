@@ -63,3 +63,48 @@ def test_audit_disabled_writes_nothing(tmp_path):
     audit = AuditLog(tmp_path, enabled=False)
     assert audit.record(command="true", cwd=str(tmp_path), exit_code=0, duration_ms=1) is None
     assert not audit.path.exists()
+
+
+def test_render_text_prints_current_grants():
+    from glassbox.audit import render_text
+
+    text = render_text(
+        [],
+        grants={
+            "session-a": [
+                {
+                    "path": "/Users/example/shared/notes.txt",
+                    "mode": "ro",
+                    "kind": "file",
+                    "source": "command",
+                }
+            ]
+        },
+    )
+    assert "Current grants" in text
+    assert "session session-a" in text
+    assert "/Users/example/shared/notes.txt (ro, file, source=command)" in text
+
+
+def test_render_html_prints_and_escapes_current_grants():
+    page = render_html(
+        [],
+        grants={
+            "session-a": [
+                {
+                    "path": "/Users/example/shared/<file>.txt",
+                    "mode": "ro",
+                    "kind": "file",
+                    "source": "command",
+                }
+            ]
+        },
+    )
+    assert "Current grants" in page
+    assert "session-a" in page
+    assert "/Users/example/shared/&lt;file&gt;.txt" in page
+    assert "<file>.txt" not in page
+
+    empty_page = render_html([], grants={})
+    assert "Current grants" in empty_page
+    assert "No active session grants." in empty_page

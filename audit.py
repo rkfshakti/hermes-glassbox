@@ -19,7 +19,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable, Mapping, Iterator
 
 _MAX_COMMAND_CHARS = 2000
 _MAX_EXCERPT_CHARS = 400
@@ -227,7 +227,13 @@ def _fmt_time(value: str) -> str:
         return value or "—"
 
 
-def render_text(entries: list[dict[str, Any]], *, session_id: str = "", limit: int = 20) -> str:
+def render_text(
+    entries: list[dict[str, Any]],
+    *,
+    session_id: str = "",
+    limit: int = 20,
+    grants: Mapping[str, Any] | None = None,
+) -> str:
     """Human-readable report used by the CLI and slash command."""
     summary = summarize(entries, session_id=session_id)
     lines = [
@@ -237,6 +243,23 @@ def render_text(entries: list[dict[str, Any]], *, session_id: str = "", limit: i
         f"Blocked:   {summary['blocked_commands']}",
         f"Window:    {_fmt_time(summary['first'])} → {_fmt_time(summary['last'])}",
     ]
+    if grants is not None:
+        lines += ["", "Current grants"]
+        if not grants:
+            lines.append("  (none)")
+        else:
+            for sid, items in sorted(grants.items()):
+                lines.append(f"  session {sid}")
+                for g in items:
+                    if hasattr(g, "as_dict"):
+                        d = g.as_dict()
+                    elif isinstance(g, Mapping):
+                        d = g
+                    else:
+                        continue
+                    lines.append(
+                        f"    - {d.get('path')} ({d.get('mode')}, {d.get('kind')}, source={d.get('source', 'command')})"
+                    )
     if summary["blocked_paths"]:
         lines += ["", "Blocked attempts"]
         for item in summary["blocked_paths"][:limit]:
@@ -257,7 +280,12 @@ def render_text(entries: list[dict[str, Any]], *, session_id: str = "", limit: i
     return "\n".join(lines)
 
 
-def render_html(entries: list[dict[str, Any]], *, session_id: str = "") -> str:
+def render_html(
+    entries: list[dict[str, Any]],
+    *,
+    session_id: str = "",
+    grants: Mapping[str, Any] | None = None,
+) -> str:
     """Self-contained dark report, built without a template dependency."""
     summary = summarize(entries, session_id=session_id)
     selected = [e for e in entries if not session_id or e.get("session_id") == session_id]
@@ -285,6 +313,29 @@ def render_html(entries: list[dict[str, Any]], *, session_id: str = "") -> str:
         f'<div class="muted">{html.escape(_truncate(item.get("last_command", ""), 150))}</div></div>'
         for item in summary["blocked_paths"][:12]
     ) or '<div class="empty">No blocked access recorded.</div>'
+    grant_rows: list[str] = []
+    if grants:
+        for sid, items in sorted(grants.items()):
+            for g in items:
+                d = g.as_dict() if hasattr(g, "as_dict") else (g if isinstance(g, Mapping) else None)
+                if d is None:
+                    continue
+                grant_rows.append(
+                    "<tr>"
+                    f"<td><code>{html.escape(str(sid))}</code></td>"
+                    f"<td><code>{html.escape(str(d.get('path', '')))}</code></td>"
+                    f"<td>{html.escape(str(d.get('mode', '')))}</td>"
+                    f"<td>{html.escape(str(d.get('kind', '')))}</td>"
+                    f"<td>{html.escape(str(d.get('source', 'command')))}</td>"
+                    "</tr>"
+                )
+    grants_section = ""
+    if grants is not None:
+        grants_section = (
+            '\n<h2 style="margin-top:36px">Current grants</h2>\n'
+            '<table><thead><tr><th>Session</th><th>Path</th><th>Mode</th><th>Kind</th><th>Source</th></tr></thead>\n'
+            f"<tbody>{''.join(grant_rows) or '<tr><td colspan="5" class="muted">No active session grants.</td></tr>'}</tbody></table>"
+        )
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -334,7 +385,7 @@ footer {{ color:var(--muted); margin-top:28px; font-size:12px; }}
   <div class="stat"><div class="n" style="color:var(--blue)">{len(summary['sessions'])}</div><div class="l">Sessions</div></div>
 </div>
 <h2>Blocked attempts</h2>
-<div class="cards">{blocked_cards}</div>
+<div class="cards">{blocked_cards}</div>{grants_section}
 <h2 style="margin-top:36px">Timeline</h2>
 <table><thead><tr><th></th><th>Command</th><th>Blocked path</th><th>Exit</th><th>Duration</th><th>When</th></tr></thead>
 <tbody>{''.join(rows) or '<tr><td colspan="6" class="muted">No audit entries yet.</td></tr>'}</tbody></table>

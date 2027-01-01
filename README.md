@@ -119,6 +119,7 @@ plugins:
         write_paths: []         # extra absolute paths to write
         deny_paths: []          # extra paths to deny
         audit: true             # record command metadata and blocked paths
+        auto_share_attachments: false  # auto-grant @file:/@folder: refs read-only
 ```
 
 Example: let a project read a sibling design-assets folder and reach the network for a
@@ -131,13 +132,19 @@ hermes config set plugins.entries.glassbox.settings.network true
 
 Changes apply to the next command; no restart is needed.
 
+When `auto_share_attachments` is `true`, Glassbox reads `@file:` and `@folder:`
+references from user messages via `pre_llm_call` and `on_steer_drained` (plus
+`create_environment(granted_paths=...)`) and grants valid targets read-only for
+that session. It skips expansion footers, fenced code blocks, unsafe roots, and
+denied paths, and never downgrades an existing `rw` grant.
+
 ## Inspect
 
 ```bash
 hermes glassbox status            # platform, Seatbelt, active backend, audit counts
 hermes glassbox verify            # containment self-test
-hermes glassbox report            # text audit
-hermes glassbox report --html --open   # self-contained visual timeline
+hermes glassbox report            # text audit and current session grants
+hermes glassbox report --html --open   # visual timeline and current grants
 hermes glassbox profile           # exact generated Seatbelt profile
 hermes glassbox demo              # allowed vs blocked demonstration
 hermes glassbox clear             # delete this profile's audit log
@@ -150,12 +157,31 @@ Inside a session:
 /glassbox verify
 /glassbox report
 /glassbox profile
+/glassbox grant <path> [ro|rw]   # grant a folder or file for this session (default: ro)
+/glassbox grants                 # list active grants for this session
+/glassbox revoke <path|all>      # revoke one or all grants for this session
 ```
+
+Session grants apply only to the current session, update `profile.sb` on the next
+command. Grants survive environment teardown (such as graceful gateway restarts and idle reaping) and clear on `/glassbox revoke`, session delete, or session reset. Single-file grants use Seatbelt `literal`
+rules; folders use `subpath` rules.
+
+Subagents start with their own session id and do not inherit parent grants by
+default. Set `inherit_parent_grants: true` (default `false`) to copy the parent
+session's active grants (preserving `ro`/`rw` mode, recorded with
+`source="parent"`) when `subagent_start` fires.
+
+One exception applies to `~/.hermes`: Glassbox accepts read-only grants for
+individual files inside `~/.hermes/attachments/`, `~/.hermes/cache/documents/`,
+`~/.hermes/cache/spillover/`, `~/.hermes/images/`, `~/.hermes/pastes/`, and
+`~/.hermes/session-exports/`. Directories (including those roots), `rw`
+requests, symlinks escaping them, other files under `~/.hermes`, and explicit
+`deny_paths` entries remain refused.
 
 The agent also gets three tools:
 
-- **`glassbox_report`** — commands, exit codes, blocked paths, network blocks.
-- **`glassbox_policy`** — the active policy and exact profile for a directory.
+- **`glassbox_report`** — commands, exit codes, blocked paths, network blocks, and current session grants.
+- **`glassbox_policy`** — the active policy and exact profile for a directory (accepts optional `session_id` to include session grants).
 - **`glassbox_verify`** — the self-test, as structured JSON.
 
 ## How it works

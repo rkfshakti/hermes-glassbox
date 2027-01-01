@@ -46,11 +46,15 @@ def _under(path: Path, roots: tuple[Path, ...] | Path) -> bool:
 
 def is_blocked(path: Path, policy: SandboxPolicy, *, write: bool) -> bool:
     """True when *path* falls outside the same roots the Seatbelt profile allows."""
+    # An exact-file ro grant is emitted after ancestor denies (e.g. ~/.hermes),
+    # while an explicit deny on the file itself is re-emitted after the allow.
+    if not write and path in policy._grant_read_files:
+        return path in policy.denied
     if _under(path, policy.denied):
         return True
     if write:
-        return not _under(path, policy.write_paths)
-    if _under(path, policy.read_paths):
+        return not (_under(path, policy.write_paths) or path in policy._grant_write_files)
+    if _under(path, policy.read_paths) or path in policy._grant_read_files:
         return False
     # The profile keeps the system readable, but hides every user home and
     # external volume unless the workspace/allow-list re-allows a subtree.
@@ -103,10 +107,16 @@ def pre_tool_call(tool_name: str = "", args: dict | None = None,
             # built from ~ would disagree with the kernel. Let the kernel decide.
             logger.debug("Glassbox preflight skipped: cwd is not a safe workspace")
             return None
+        from .grants import GrantStore, canonical_session_key
+
+        data = data_dir()
+        sid = canonical_session_key(str(session_id or task_id or "").strip())
+        grants = GrantStore(data).list(sid) if sid else ()
         policy = build_policy(
             workspace,
             settings(),
-            scratch=data_dir() / "preflight-scratch",
+            scratch=data / "preflight-scratch",
+            session_grants=grants,
         )
         action = _action_for(tool_name, args or {}, policy)
         if action is not None:

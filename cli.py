@@ -27,6 +27,8 @@ _SETTINGS_DEFAULTS = {
     "write_paths": [],
     "deny_paths": [],
     "audit": True,
+    "auto_share_attachments": False,
+    "inherit_parent_grants": False,
 }
 
 
@@ -179,19 +181,30 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    audit = AuditLog(data_dir(), enabled=True)
+    from .grants import GrantStore, canonical_session_key
+
+    data = data_dir()
+    audit = AuditLog(data, enabled=True)
     entries = audit.read(limit=0)
     session = str(getattr(args, "session", "") or "")
+    store = GrantStore(data)
+    if session:
+        key = canonical_session_key(session)
+        listed = store.list(key)
+        active_grants = {key: listed} if listed else {}
+    else:
+        active_grants = store.load()
     if getattr(args, "json", False):
         selected = [e for e in entries if not session or e.get("session_id") == session]
-        print(json.dumps({"summary": summarize(selected), "entries": selected[-args.limit:]}, indent=2))
+        grants_json = {sid: [g.as_dict() for g in items] for sid, items in sorted(active_grants.items())}
+        print(json.dumps({"summary": summarize(selected), "grants": grants_json, "entries": selected[-args.limit:]}, indent=2))
         return 0
-    if not entries:
+    if not entries and not active_grants:
         print("No Glassbox audit entries yet. Commands appear here once the backend is active.")
         return 0
-    print(render_text(entries, session_id=session, limit=args.limit))
+    print(render_text(entries, session_id=session, limit=args.limit, grants=active_grants))
     if getattr(args, "html", None) is not None:
-        content = render_html(entries, session_id=session)
+        content = render_html(entries, session_id=session, grants=active_grants)
         target = getattr(args, "html", None)
         if target in (None, ""):
             stamp = time.strftime("%Y%m%d-%H%M%S")

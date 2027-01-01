@@ -64,3 +64,47 @@ def test_action_for_returns_an_actionable_block(tmp_path):
     assert "read_paths" in action["message"]
     assert _action_for("read_file", {"path": str(policy.workspace / "ok.txt")}, policy) is None
     assert _action_for("terminal", {"command": "pwd"}, policy) is None
+
+
+def test_session_grants_allow_read_or_write_in_preflight(tmp_path):
+    from glassbox.grants import Grant
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    shared = Path.home() / "Documents" / "glassbox-preflight-grant"
+    target = shared / "data.txt"
+
+    ro_grant = Grant(path=shared, mode="ro", kind="dir", added_at="2026-12-31T00:00:00+00:00", source="command")
+    policy_ro = build_policy(workspace, {}, scratch=tmp_path / "scratch", session_grants=(ro_grant,))
+    assert not is_blocked(target, policy_ro, write=False)
+    assert is_blocked(target, policy_ro, write=True)
+
+    policy_other = build_policy(workspace, {}, scratch=tmp_path / "scratch", session_grants=())
+    assert is_blocked(target, policy_other, write=False)
+
+
+def test_preflight_allows_ro_file_grant_under_ancestor_denied_hermes(tmp_path, monkeypatch):
+    import os
+    from glassbox.grants import Grant
+
+    home = tmp_path / "home"
+    attachments = home / ".hermes" / "attachments"
+    attachments.mkdir(parents=True)
+    doc = attachments / "sample.gpx"
+    doc.write_text("<gpx/>", encoding="utf-8")
+    sibling = home / ".hermes" / "config.yaml"
+    monkeypatch.setenv("HOME", str(home))
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+
+    grant = Grant(
+        path=Path(os.path.realpath(doc)),
+        mode="ro",
+        kind="file",
+        added_at="2026-12-31T00:00:00+00:00",
+        source="command",
+    )
+    policy = build_policy(workspace, {}, scratch=tmp_path / "scratch", session_grants=(grant,))
+    assert not is_blocked(grant.path, policy, write=False)
+    assert is_blocked(grant.path, policy, write=True)
+    assert is_blocked(sibling, policy, write=False)

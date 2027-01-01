@@ -22,6 +22,11 @@ provides_tools:
   - glassbox_verify
 provides_hooks:
   - pre_tool_call
+  - pre_llm_call
+  - on_steer_drained
+  - on_session_delete
+  - on_session_reset
+  - subagent_start
 config_schema:
   network:
     type: bool
@@ -61,3 +66,19 @@ config_schema:
     default: true
     label: Record the audit log
     description: Store command metadata and blocked paths under the plugin data directory.
+  auto_share_attachments:
+    type: bool
+    default: false
+    label: Share attached folders and files automatically
+    description: >-
+      When on, @folder: and @file: references in user messages (via pre_llm_call
+      and on_steer_drained) and paths passed via create_environment(granted_paths=...)
+      are granted read-only automatically after safety validation.
+  inherit_parent_grants:
+    type: bool
+    default: false
+    label: Inherit parent session grants in subagents
+    description: >-
+      When on, subagents spawned via delegate_task copy the parent session's active
+      grants (preserving ro/rw mode, recorded with source="parent") on subagent_start
+      after safety validation.

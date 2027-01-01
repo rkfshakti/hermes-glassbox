@@ -173,23 +173,40 @@ class SandboxPolicy:
     network: bool = False
     allow_home: bool = False
     workspace_writable: bool = True
+    session_grants: tuple[Any, ...] = field(default_factory=tuple)
+
+    @property
+    def _grant_read_dirs(self) -> tuple[Path, ...]:
+        return _dedupe(g.path for g in self.session_grants if g.kind == "dir")
+
+    @property
+    def _grant_read_files(self) -> tuple[Path, ...]:
+        return _dedupe(g.path for g in self.session_grants if g.kind == "file")
+
+    @property
+    def _grant_write_dirs(self) -> tuple[Path, ...]:
+        return _dedupe(g.path for g in self.session_grants if g.kind == "dir" and g.mode == "rw")
+
+    @property
+    def _grant_write_files(self) -> tuple[Path, ...]:
+        return _dedupe(g.path for g in self.session_grants if g.kind == "file" and g.mode == "rw")
 
     @property
     def read_paths(self) -> tuple[Path, ...]:
-        paths = [self.workspace, self.scratch, *self.allowed_read]
+        paths = [self.workspace, self.scratch, *self.allowed_read, *self._grant_read_dirs]
         if self.allow_home:
             paths.append(self.home)
         return _dedupe(paths)
 
     @property
     def write_paths(self) -> tuple[Path, ...]:
-        paths = [self.scratch, *self.allowed_write]
+        paths = [self.scratch, *self.allowed_write, *self._grant_write_dirs]
         if self.workspace_writable:
             paths.append(self.workspace)
         return _dedupe(paths)
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "workspace": str(self.workspace),
             "scratch": str(self.scratch),
             "home_hidden": not self.allow_home,
@@ -199,6 +216,9 @@ class SandboxPolicy:
             "write_paths": [str(p) for p in self.write_paths],
             "denied_paths": [str(p) for p in self.denied],
         }
+        if self.session_grants:
+            out["session_grants"] = [g.as_dict() for g in self.session_grants]
+        return out
 
     def render(self) -> str:
         """Render the macOS Seatbelt profile.
@@ -212,13 +232,15 @@ class SandboxPolicy:
         """
         read_paths = self.read_paths
         write_paths = self.write_paths
+        grant_files = (*self._grant_read_files, *self._grant_write_files)
+        allow_roots = (*read_paths, *write_paths, *grant_files)
         inner_denied = [
             p for p in self.denied
-            if any(_is_relative_to(p, root) for root in (*read_paths, *write_paths))
+            if any(_is_relative_to(p, root) for root in allow_roots)
         ]
         ancestor_denied = [
             p for p in self.denied
-            if any(_is_relative_to(root, p) for root in (*read_paths, *write_paths))
+            if any(_is_relative_to(root, p) for root in allow_roots)
         ]
         other_denied = [p for p in self.denied if p not in inner_denied and p not in ancestor_denied]
 
@@ -251,6 +273,8 @@ class SandboxPolicy:
 
         for path in read_paths:
             lines.append(f"(allow file-read* (subpath {_seatbelt_string(path)}))")
+        for path in self._grant_read_files:
+            lines.append(f"(allow file-read* (literal {_seatbelt_string(path)}))")
 
         lines.append(
             '(allow file-write* (literal "/dev/null") (literal "/dev/stdout") '
@@ -258,6 +282,8 @@ class SandboxPolicy:
         )
         for path in write_paths:
             lines.append(f"(allow file-write* (subpath {_seatbelt_string(path)}))")
+        for path in self._grant_write_files:
+            lines.append(f"(allow file-write* (literal {_seatbelt_string(path)}))")
 
         # Explicit denials inside an allowed root win over that root's allow.
         for path in _dedupe(Path(p) for p in inner_denied):
@@ -284,6 +310,7 @@ def build_policy(
     settings: Mapping[str, Any] | None = None,
     *,
     scratch: str | os.PathLike[str] | None = None,
+    session_grants: Iterable[Any] = (),
 ) -> SandboxPolicy:
     """Build a policy from plugin settings.
 
@@ -320,6 +347,7 @@ def build_policy(
         network=network,
         allow_home=allow_home,
         workspace_writable=workspace_writable,
+        session_grants=tuple(session_grants or ()),
     )
 
 

@@ -24,6 +24,7 @@ from agent.terminal_env_provider import TerminalEnvironmentProvider
 from tools.environments.base import BaseEnvironment
 
 from .audit import AuditLog, extract_denied_paths
+from .grants import GrantStore, canonical_session_key, grants_fingerprint
 from .policy import (
     SECRET_ENV_MARKERS,
     build_policy,
@@ -147,17 +148,10 @@ class GlassboxEnvironment(BaseEnvironment):
             self.workspace.mkdir(parents=True, exist_ok=True)
         else:
             self.workspace = requested
-        self.policy = build_policy(
-            self.workspace,
-            self._settings,
-            scratch=self.run_dir,
-        )
+        self._grant_store = GrantStore(self.data_dir)
         self.profile_path = self.run_dir / "profile.sb"
-        self.profile_path.write_text(self.policy.render(), encoding="utf-8")
-        try:
-            os.chmod(self.profile_path, 0o600)
-        except OSError:
-            pass
+        self._grants_fingerprint = ""
+        self._refresh_policy(force=True)
 
         self.audit = AuditLog(
             self.data_dir,
@@ -181,6 +175,24 @@ class GlassboxEnvironment(BaseEnvironment):
         self._prefer_nonlogin = True
 
     # --- Session plumbing -------------------------------------------------
+    def _refresh_policy(self, *, force: bool = False) -> None:
+        grants = self._grant_store.list(canonical_session_key(self.task_id))
+        fp = grants_fingerprint(grants)
+        if not force and fp == self._grants_fingerprint:
+            return
+        self.policy = build_policy(
+            self.workspace,
+            self._settings,
+            scratch=self.run_dir,
+            session_grants=grants,
+        )
+        self.profile_path.write_text(self.policy.render(), encoding="utf-8")
+        try:
+            os.chmod(self.profile_path, 0o600)
+        except OSError:
+            pass
+        self._grants_fingerprint = fp
+
     def get_temp_dir(self) -> str:
         return str(self.sandbox_tmp)
 
@@ -249,6 +261,7 @@ class GlassboxEnvironment(BaseEnvironment):
             or _is_unsafe_workspace(requested)
         ):
             cwd = str(self.workspace)
+        self._refresh_policy()
         started = time.monotonic()
         try:
             result = super().execute(command, cwd=cwd, **kwargs)
@@ -399,10 +412,21 @@ class GlassboxProvider(TerminalEnvironmentProvider):
                 "Glassbox: %s is not a usable project directory; using an empty sandbox workspace",
                 requested,
             )
+        settings = self._settings_dict()
+        granted_paths = kwargs.get("granted_paths")
+        if settings.get("auto_share_attachments", False) and granted_paths:
+            items = [granted_paths] if isinstance(granted_paths, (str, os.PathLike)) else list(granted_paths)
+            base_policy = build_policy(workspace or self._data_dir / "policy-preview", settings, scratch=self._data_dir / "policy-preview")
+            store = GrantStore(self._data_dir)
+            for item in items:
+                try:
+                    store.add(task_id or "default", item, denied_paths=base_policy.denied, mode="ro", source="kwarg")
+                except ValueError as exc:
+                    logger.info("Glassbox skipped invalid auto-shared path %r: %s", item, exc)
         return GlassboxEnvironment(
             workspace=workspace,
             timeout=timeout,
             task_id=task_id,
-            settings=self._settings_dict(),
+            settings=settings,
             data_dir=self._data_dir,
         )

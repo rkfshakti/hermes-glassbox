@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from .audit import AuditLog, summarize
+from .grants import GrantStore, canonical_session_key
 from .policy import build_policy
 from .verify import checks_ok, run_checks
 
@@ -45,10 +46,23 @@ def report(args: Mapping[str, Any], *, data_dir: Path, session_id: str = "") -> 
         for entry in recent:
             entry.pop("command", None)
             entry.pop("excerpt", None)
+    store = GrantStore(data_dir)
+    if requested_session:
+        key = canonical_session_key(requested_session)
+        listed = store.list(key)
+        grants_payload: dict[str, list[dict[str, str]]] = (
+            {key: [g.as_dict() for g in listed]} if listed else {}
+        )
+    else:
+        grants_payload = {
+            sid: [g.as_dict() for g in items]
+            for sid, items in sorted(store.load().items())
+        }
     payload = {
         "ok": True,
         "audit_path": str(audit.path),
         "summary": summary,
+        "grants": grants_payload,
         "recent": recent,
     }
     if not entries:
@@ -60,12 +74,14 @@ def policy(args: Mapping[str, Any], *, data_dir: Path, settings: Mapping[str, An
     from .provider import resolve_workspace
 
     cwd = str(args.get("cwd") or os.getcwd())
+    sid = str(args.get("session_id") or "").strip()
     workspace = resolve_workspace(cwd)
     fallback = workspace is None
     if fallback:
         workspace = Path(data_dir) / "policy-preview"
     scratch = Path(data_dir) / "policy-preview"
-    built = build_policy(workspace, settings, scratch=scratch)
+    grants = GrantStore(data_dir).list(sid) if sid else ()
+    built = build_policy(workspace, settings, scratch=scratch, session_grants=grants)
     return _dumps({
         "ok": True,
         "active_backend": _active_backend(),

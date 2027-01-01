@@ -96,3 +96,54 @@ def test_prepare_scratch_is_private(tmp_path):
     assert (scratch / "home").is_dir()
     assert (scratch / "tmp").is_dir()
     assert oct(os.stat(scratch).st_mode & 0o777) == "0o700"
+
+
+def test_empty_session_grants_matches_baseline_profile(tmp_path):
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    scratch = tmp_path / "scratch"
+    baseline = build_policy(workspace, {}, scratch=scratch).render()
+    with_empty = build_policy(workspace, {}, scratch=scratch, session_grants=()).render()
+    assert with_empty == baseline
+
+
+def test_session_grants_render_literal_for_file_and_subpath_for_dir(tmp_path):
+    from glassbox.grants import Grant
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    shared_dir = tmp_path / "shared-dir"
+    shared_dir.mkdir()
+    shared_file = tmp_path / "notes.txt"
+    shared_file.write_text("ok", encoding="utf-8")
+
+    grants = (
+        Grant(path=shared_dir, mode="ro", kind="dir", added_at="2026-12-31T00:00:00+00:00", source="command"),
+        Grant(path=shared_file, mode="rw", kind="file", added_at="2026-12-31T00:00:00+00:00", source="command"),
+    )
+    profile = build_policy(workspace, {}, scratch=tmp_path / "scratch", session_grants=grants).render()
+    assert f'(allow file-read* (subpath "{shared_dir}"))' in profile
+    assert f'(allow file-write* (subpath "{shared_dir}"))' not in profile
+    assert f'(allow file-read* (literal "{shared_file}"))' in profile
+    assert f'(allow file-write* (literal "{shared_file}"))' in profile
+
+
+def test_inner_denied_stays_after_session_grant_allow(tmp_path):
+    from glassbox.grants import Grant
+
+    workspace = tmp_path / "project"
+    workspace.mkdir()
+    shared_dir = tmp_path / "shared"
+    shared_dir.mkdir()
+    secret = shared_dir / ".env"
+    grant = Grant(path=shared_dir, mode="rw", kind="dir", added_at="2026-12-31T00:00:00+00:00", source="command")
+
+    profile = build_policy(
+        workspace,
+        {"deny_paths": [str(secret)]},
+        scratch=tmp_path / "scratch",
+        session_grants=(grant,),
+    ).render()
+    allow_at = profile.index(f'(allow file-write* (subpath "{shared_dir}"))')
+    deny_at = profile.index(f'(deny file-write* (subpath "{secret}"))')
+    assert deny_at > allow_at
